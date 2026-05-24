@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Local virtual environments
+.venv/
+venv/
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.log
+
+# Generated local RAG data (rebuildable, machine-specific, often huge)
+data/indexes/
+data/sqlite/*.sqlite3
+data/sqlite/*.sqlite3-*
+data/exports/
+docs/*.html
+
+# Local corpora: public-law PDFs can be downloaded by users; don't ship bulky copies by accident.
+data/pdfs/*.pdf
+
+# OS/editor junk
+.DS_Store
+*.swp
+*.swo
+.vscode/
+.idea/
+.obsidian/

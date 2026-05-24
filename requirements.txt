@@ -1,0 +1,7 @@
+chromadb>=0.5
+pypdf>=4.0
+requests>=2.31
+rich>=13.7
+tqdm>=4.66
+networkx>=3.2
+pytest>=8.0

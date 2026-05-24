@@ -1,0 +1,4 @@
+{"query": "What is murder under BNS?", "expect_docs": ["bns"]}
+{"query": "How does FIR work under BNSS?", "expect_docs": ["bnss"]}
+{"query": "What is electronic evidence under BSA?", "expect_docs": ["bsa"]}
+{"query": "How do BNS, BNSS, and BSA connect in a murder case?", "expect_docs": ["bns", "bnss", "bsa"]}

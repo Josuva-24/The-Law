@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "the-law-rag"
+version = "0.1.0"
+description = "Local-first Indian law RAG CLI over the Constitution, BNS, BNSS, and BSA."
+readme = "README.md"
+requires-python = ">=3.11,<3.15"
+license = "MIT"
+authors = [{ name = "The Law contributors" }]
+dependencies = [
+  "chromadb>=0.5",
+  "pypdf>=4.0",
+  "requests>=2.31",
+  "rich>=13.7",
+  "tqdm>=4.66",
+  "networkx>=3.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+the-law = "law_super_advisor:main"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+exclude = [".venv", "data/indexes", "data/sqlite", "docs"]
