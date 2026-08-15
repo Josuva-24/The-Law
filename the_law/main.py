@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """The Law: Rich-powered CLI for a local Constitution/Indian-law RAG stack."""
 import argparse
 import html
@@ -35,10 +32,11 @@ from rich.prompt import Prompt
 from rich.table import Table
 from rich.text import Text
 
-import ask_constitution
-import constitution_rag_godtier as rag
+from the_law import ask as ask_constitution
+from the_law import godtier as rag
+from the_law import PROJECT_ROOT as ROOT
+import the_law.nim as nvidia_nim
 
-ROOT = Path(__file__).resolve().parent
 DEFAULT_DB = ROOT / "data" / "indexes" / "constitution_godtier_ollama_chroma_db"
 DEFAULT_FTS = ROOT / "data" / "sqlite" / "constitution_godtier_ollama_fts.sqlite3"
 DEFAULT_META = ROOT / "data" / "sqlite" / "constitution_metadata.sqlite3"
@@ -52,7 +50,7 @@ DEFAULT_BNS_CHILD_COLLECTION = "bns_child_passages"
 DEFAULT_PARENT_COLLECTION = "constitution_parent_articles"
 DEFAULT_EMBEDDING = "ollama"
 DEFAULT_OLLAMA_MODEL = "nomic-embed-text"
-DEFAULT_CHAT_MODEL = "nemotron-3-nano:4b"
+DEFAULT_CHAT_MODEL = nvidia_nim.default_nvidia_model()
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 BANNER = r"""
@@ -1130,7 +1128,7 @@ def cmd_chat(args: argparse.Namespace) -> None:
         if args.show_sources:
             show_sources(last_hits)
 
-        with console.status("[bold magenta]Asking Ollama. If it lies, we take it behind the shed...[/]"):
+        with console.status("[bold magenta]Asking the law model. If it lies, we take it behind the shed...[/]"):
             answer = sanitize_legal_wording(answer_with_context(user_text, last_hits, history[:-1], args.chat_model, args.ollama_url, args.max_context_chars, active_args.corpus_label))
         if should_auto_web_fallback(answer):
             cache_hits = search_web_cache(args.web_cache, user_text)
@@ -1215,13 +1213,27 @@ def cmd_meta(args: argparse.Namespace) -> None:
     console.print(table)
 
 
+def run_child_command(cmd: list[str]) -> int:
+    """Run the real CLI child without dumping a parent traceback on Ctrl+C."""
+    proc = subprocess.Popen(cmd)
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        print("\nCourt adjourned. No traceback, no goblin entrails.")
+        return 130
+
+
 def cmd_super(args: argparse.Namespace) -> None:
     """Dispatch to the 4-in-1 super-law corpus CLI."""
-    super_script = ROOT / "law_super_advisor.py"
-    if not super_script.exists():
-        raise SystemExit(f"Missing super advisor script: {super_script}")
-    cmd = [sys.executable, str(super_script)] + (args.super_args or ["status"])
-    raise SystemExit(subprocess.call(cmd))
+    cmd = [sys.executable, "-m", "the_law.super"] + (args.super_args or ["status"])
+    raise SystemExit(run_child_command(cmd))
 
 
 def cmd_best(args: argparse.Namespace) -> None:
@@ -1231,16 +1243,13 @@ def cmd_best(args: argparse.Namespace) -> None:
         cmd_super(args)
         return
 
-    super_script = ROOT / "law_super_advisor.py"
-    if not super_script.exists():
-        raise SystemExit(f"Missing super advisor script: {super_script}")
-    base = [sys.executable, str(super_script)]
+    base = [sys.executable, "-m", "the_law.super"]
     if args.question:
         question = " ".join(args.question).strip()
         cmd = base + ["agent", question, "--use-cache"]
     else:
         cmd = base + ["chat"]
-    raise SystemExit(subprocess.call(cmd))
+    raise SystemExit(run_child_command(cmd))
 
 
 def build_parser() -> argparse.ArgumentParser:

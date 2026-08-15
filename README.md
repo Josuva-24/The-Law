@@ -22,7 +22,7 @@ The goal is simple: answer legal-study questions from local sources with citatio
 - Study/flashcard mode
 - Local answer cache and prompt memory
 - SQLite knowledge graph overlay with HTML visualization
-- Ollama-first: embeddings and generation stay local
+- Hybrid intake: local Ollama embeddings + NVIDIA NIM cloud chat (optional local Ollama model via `--chat-model`)
 
 ## Legal disclaimer
 
@@ -38,12 +38,24 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Install and start Ollama, then pull the default models:
+Install and start Ollama, then pull the embedding model (embeddings stay local):
 
 ```bash
 ollama pull nomic-embed-text
-ollama pull nemotron-3-nano:4b
 ```
+
+Chat generation uses NVIDIA NIM by default. Put your key in `.env` (it is git-ignored):
+
+```bash
+# .env
+NVIDIA_NIM_API_KEY=your_key
+NVIDIA_NIM_BASE_URL=https://integrate.api.nvidia.com/v1
+# optional: NVIDIA_CHAT_MODEL=nvidia/llama-3.1-nemotron-nano-8b-v1
+```
+
+The default chat model is `nvidia/llama-3.1-nemotron-nano-8b-v1`. To use a local
+Ollama model instead (hybrid routing), pass `--chat-model llama3.1:8b` — the CLI
+auto-detects org-prefixed NVIDIA names vs local Ollama tags.
 
 Place the PDFs here:
 
@@ -93,7 +105,7 @@ python the_law.py super agent "How does FIR work under BNSS?"
 ```text
 build         Build/rebuild the local Chroma + SQLite FTS corpus
 status        Show corpus and index status
-doctor        Check PDFs, DBs, FTS contents, and Ollama readiness
+doctor        Check PDFs, DBs, FTS, Ollama embeddings, and NVIDIA NIM readiness
 search        Hybrid search without generation
 ask           Ask with citations; supports --agentic and --show-audit
 agent         Agentic RAG mode with coverage verification

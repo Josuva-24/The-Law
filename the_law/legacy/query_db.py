@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """Query the Constitution Chroma DB from the terminal."""
 import argparse
 import os

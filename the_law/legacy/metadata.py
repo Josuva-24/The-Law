@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """Build/query deterministic metadata for the Constitution PDF.
 
 This is the non-LLM layer for facts like article counts, parts, schedules,

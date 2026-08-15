@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """Ingest a PDF into a persistent Chroma vector database."""
 import argparse
 import hashlib

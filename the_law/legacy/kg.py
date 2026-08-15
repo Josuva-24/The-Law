@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """Build and query a lightweight SQLite knowledge graph for the Constitution RAG DB."""
 import argparse
 import json

@@ -13,7 +13,19 @@ def test_detect_target_docs_routes_core_legal_terms():
     assert mod.detect_target_docs("Article 21 right to life") == {"constitution"}
     assert "bnss" in mod.detect_target_docs("anticipatory bail after arrest")
     assert "bsa" in mod.detect_target_docs("digital evidence admissibility")
+    assert mod.detect_target_docs("punishment for cattle theft") == {"bns"}
     assert {"bns", "bnss", "bsa"}.issubset(mod.detect_target_docs("murder trial evidence workflow"))
+
+
+def test_punishment_extract_reads_bns_theft_penalty():
+    hits = [{
+        "text": "303. Theft.-(1) definition. (2) Whoever commits theft shall be punished with imprisonment of either description for a term which may extend to three years, or with fine, or with both and in case of second or subsequent conviction of any person under this section, he shall be punished with rigorous imprisonment for a term which shall not be less than one year but which may extend to five years and with fine: Provided that in cases of theft where the value of the stolen property is less than five thousand rupees, and a person is convicted for the first time, shall upon return of the value of property or restoration of the stolen property, shall be punished with community service.",
+        "meta": {"doc_key": "bns", "doc_title": "BNS", "unit_type": "section", "unit_num": "303", "page_start": 88, "page_end": 89},
+    }]
+    answer = mod.punishment_extract("punishment for cattle theft", hits)
+    assert answer is not None
+    assert "three years" in answer
+    assert "community service" in answer
 
 
 def test_confidence_label_uses_hybrid_and_coverage():

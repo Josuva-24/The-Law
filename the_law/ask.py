@@ -1,7 +1,4 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
-"""Ask the local Constitution hybrid RAG using Ollama, with citations."""
+"""Ask the local Constitution hybrid RAG (NVIDIA NIM / local Ollama), with citations."""
 import argparse
 import json
 import os
@@ -16,8 +13,9 @@ import chromadb
 import requests
 from chromadb.config import Settings
 
-from constitution_kg import CONCEPTS, matched_concepts
-from constitution_rag_godtier import get_embedding_function, rerank, sqlite_fts_query, vector_query
+import the_law.nim as nvidia_nim
+from the_law.godtier import get_embedding_function, rerank, sqlite_fts_query, vector_query
+from the_law.legacy.kg import CONCEPTS, matched_concepts
 
 
 ROOT = Path(__file__).resolve().parent
@@ -260,21 +258,7 @@ def build_context(hits: Sequence[dict], max_chars: int) -> str:
 
 
 def ollama_chat(model: str, prompt: str, url: str) -> str:
-    resp = requests.post(
-        f"{url.rstrip('/')}/api/chat",
-        json={
-            "model": model,
-            "messages": [
-                {"role": "system", "content": load_system_prompt()},
-                {"role": "user", "content": prompt},
-            ],
-            "stream": False,
-            "options": {"temperature": 0.1, "num_ctx": 8192},
-        },
-        timeout=180,
-    )
-    resp.raise_for_status()
-    return resp.json()["message"]["content"]
+    return nvidia_nim.chat(model, prompt, system=load_system_prompt(), ollama_url=url, num_ctx=8192)
 
 
 def main() -> None:
@@ -285,7 +269,7 @@ def main() -> None:
     parser.add_argument("--child-collection", default="constitution_child_passages")
     parser.add_argument("--embedding", choices=["default", "ollama"], default="ollama")
     parser.add_argument("--ollama-model", default="nomic-embed-text")
-    parser.add_argument("--chat-model", default="nemotron-3-nano:4b")
+    parser.add_argument("--chat-model", default=nvidia_nim.default_nvidia_model())
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--n", type=int, default=8)
     parser.add_argument("--candidates", type=int, default=35)

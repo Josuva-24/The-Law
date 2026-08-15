@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """Build a self-contained graphical HTML view of the Constitution KG."""
 import argparse
 import json

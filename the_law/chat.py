@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """Interactive terminal chatbot for the local Constitution Hybrid RAG + KG."""
 import argparse
 import json
@@ -12,8 +9,9 @@ from typing import Sequence
 
 import requests
 
-from ask_constitution import build_context, citation, retrieve
-from constitution_metadata import answer_metadata_question
+import the_law.nim as nvidia_nim
+from the_law.ask import build_context, citation, retrieve
+from the_law.legacy.metadata import answer_metadata_question
 
 os.environ.setdefault("ANONYMIZED_TELEMETRY", "False")
 
@@ -34,31 +32,15 @@ class Spinner:
 
 
 def ollama_chat_stream(model: str, messages: list[dict], url: str, temperature: float, num_ctx: int) -> str:
-    resp = requests.post(
-        f"{url.rstrip('/')}/api/chat",
-        json={
-            "model": model,
-            "messages": messages,
-            "stream": True,
-            "options": {"temperature": temperature, "num_ctx": num_ctx},
-        },
-        stream=True,
-        timeout=240,
-    )
-    resp.raise_for_status()
-    chunks: list[str] = []
-    for line in resp.iter_lines():
-        if not line:
-            continue
-        data = json.loads(line.decode("utf-8"))
-        token = data.get("message", {}).get("content", "")
-        if token:
-            print(token, end="", flush=True)
-            chunks.append(token)
-        if data.get("done"):
-            break
+    def emit(token: str) -> None:
+        print(token, end="", flush=True)
+
+    if nvidia_nim.is_nvidia_model(model):
+        answer = nvidia_nim.nvidia_chat_stream(model, messages, temperature=temperature, on_token=emit)
+    else:
+        answer = nvidia_nim.ollama_chat_stream(messages, model, url, temperature, num_ctx, on_token=emit)
     print()
-    return "".join(chunks).strip()
+    return answer
 
 
 def format_sources(hits: Sequence[dict]) -> str:
@@ -155,8 +137,8 @@ def answer_once(args: argparse.Namespace, question: str, history: list[ChatTurn]
 
 def print_banner(args: argparse.Namespace) -> None:
     print("Constitution Hybrid RAG Chatbot")
-    print("Local stack: Chroma + SQLite FTS5 + KG + metadata DB + Ollama")
-    print(f"Chat model: {args.chat_model} | Embeddings: {args.ollama_model}")
+    print("Local stack: Chroma + SQLite FTS5 + KG + metadata DB + Ollama embeddings")
+    print(f"Chat model: {args.chat_model} (NVIDIA NIM or local Ollama via --chat-model) | Embeddings: {args.ollama_model}")
     print("Commands: /help, /sources, /clear, /exit")
     print("Ask like: What does Article 14 say about equality?")
     print("-" * 80)
@@ -170,7 +152,7 @@ def main() -> None:
     parser.add_argument("--child-collection", default="constitution_child_passages")
     parser.add_argument("--embedding", choices=["default", "ollama"], default="ollama")
     parser.add_argument("--ollama-model", default="nomic-embed-text")
-    parser.add_argument("--chat-model", default="nemotron-3-nano:4b")
+    parser.add_argument("--chat-model", default=nvidia_nim.default_nvidia_model())
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--n", type=int, default=8)
     parser.add_argument("--candidates", type=int, default=35)

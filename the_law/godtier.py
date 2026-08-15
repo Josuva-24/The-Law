@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """God-tier local RAG pipeline for the Constitution PDF.
 
 What it builds:

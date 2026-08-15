@@ -24,7 +24,8 @@ cd the-law
 
 - `the_law.py` — main assistant CLI and dispatcher.
 - `law_super_advisor.py` — connected 4-document Indian law RAG CLI.
-- `ask_constitution.py` — Constitution/BNS retrieval + Ollama answer helper used by `the_law.py`.
+- `ask_constitution.py` — Constitution/BNS retrieval + hybrid chat (NVIDIA NIM / local Ollama) helper used by `the_law.py`.
+- `nvidia_nim.py` — shared hybrid LLM backend (NVIDIA NIM chat + streaming, local Ollama embeddings, `.env` loader, model routing).
 - `constitution_rag_godtier.py` — build/query old Constitution hybrid RAG index.
 - `constitution_kg.py`, `constitution_metadata.py`, `build_kg_view.py` — Constitution metadata/KG tooling.
 - `THE_LAW_SYSTEM_PROMPT.md` — kept at root because `ask_constitution.py` loads it directly.

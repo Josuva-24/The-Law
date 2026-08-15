@@ -1,6 +1,3 @@
-#!/usr/bin/env bash
-'''exec' "$(dirname "$0")/.venv/bin/python" "$0" "$@"
-' '''
 """The Law Super Advisor: 4-in-1 hybrid RAG over Indian law PDFs.
 
 Builds one connected Chroma VectorDB + one SQLite FTS5 lexical DB across:
@@ -8,6 +5,8 @@ Builds one connected Chroma VectorDB + one SQLite FTS5 lexical DB across:
 - Bharatiya Nyaya Sanhita (BNS)
 - Bharatiya Nagarik Suraksha Sanhita (BNSS)
 - Bharatiya Sakshya Adhiniyam (BSA)
+
+Console entry point: ``the-law super ...`` (see pyproject.toml / ``the_law.main``).
 """
 import argparse
 import hashlib
@@ -36,7 +35,9 @@ from rich.panel import Panel
 from rich.table import Table
 from tqdm import tqdm
 
-ROOT = Path(__file__).resolve().parent
+import the_law.nim as nvidia_nim
+
+from the_law import PROJECT_ROOT as ROOT
 DEFAULT_DB = ROOT / "data" / "indexes" / "law_super_chroma_db"
 DEFAULT_FTS = ROOT / "data" / "sqlite" / "law_super_fts.sqlite3"
 DEFAULT_MANIFEST = DEFAULT_DB / "manifest.json"
@@ -45,7 +46,7 @@ DEFAULT_KG_HTML = ROOT / "docs" / "law_kg_visual.html"
 DEFAULT_PARENT_COLLECTION = "law_parent_units"
 DEFAULT_CHILD_COLLECTION = "law_child_passages"
 DEFAULT_EMBEDDING_MODEL = "nomic-embed-text"
-DEFAULT_CHAT_MODEL = "nemotron-3-nano:4b"
+DEFAULT_CHAT_MODEL = nvidia_nim.default_nvidia_model()
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 VERSION = "0.1.0"
 
@@ -116,6 +117,8 @@ LEGAL_EXPANSIONS = {
     "bail": "bail bond anticipatory bail regular bail BNSS custody release",
     "rape": "rape sexual offence BNS punishment woman consent",
     "murder": "murder culpable homicide BNS punishment death imprisonment",
+    "theft": "theft movable property dishonest taking BNS Section 303 punishment",
+    "cattle": "animal bullock movable property theft BNS Section 303",
     "evidence": "evidence admissible admissibility electronic record relevancy proof BSA",
     "confession": "confession admission police officer custody BSA",
     "cm": "Chief Minister Council of Ministers State Governor Constitution Article 163 164 167",
@@ -491,10 +494,14 @@ def rerank(query: str, candidates: list[dict]) -> list[dict]:
     for item in merged.values():
         txt = item["text"].lower()
         meta = item["meta"]
-        coverage = sum(1 for t in terms if t in txt) / max(1, len(terms))
-        num_boost = 0.25 if nums and str(meta.get("unit_num", "")).upper() in {n.upper() for n in nums} else 0
+        title = str(meta.get("unit_title") or "").lower()
+        searchable = f"{title} {txt} {meta.get('doc_key', '')} {meta.get('unit_type', '')} {meta.get('unit_num', '')}".lower()
+        coverage = sum(1 for t in terms if t in searchable) / max(1, len(terms))
+        title_coverage = sum(1 for t in terms if t in title) / max(1, len(terms))
+        num_boost = 0.30 if nums and str(meta.get("unit_num", "")).upper() in {n.upper() for n in nums} else 0
         hybrid = 0.12 if len(item["sources"]) > 1 else 0
-        item["score"] = item["rrf"] + coverage * 0.35 + num_boost + hybrid
+        short_junk_penalty = 0.18 if len(txt) < 160 else 0.0
+        item["score"] = item["rrf"] + coverage * 0.35 + title_coverage * 0.20 + num_boost + hybrid - short_junk_penalty
         item["sources"] = "+".join(sorted(item["sources"]))
         out.append(item)
     return sorted(out, key=lambda x: x["score"], reverse=True)
@@ -599,6 +606,10 @@ def agentic_retrieve(args: argparse.Namespace, question: str) -> dict:
         finally:
             args.n = original_n; args.candidates = original_candidates
     full_ranked = sorted(all_hits.values(), key=lambda h: h.get("agent_score", h.get("score", 0.0)), reverse=True)
+    if target_docs:
+        scoped_ranked = [h for h in full_ranked if h.get("meta", {}).get("doc_key") in target_docs]
+        if scoped_ranked:
+            full_ranked = scoped_ranked
     # Coverage-first final selection: agentic RAG is useless if BNS eats the whole context
     # while BNSS/BSA were explicitly targeted. Give each target law family at least one seat.
     selected: list[dict] = []
@@ -642,6 +653,31 @@ def build_agentic_audit(agent: dict) -> str:
     return "\n".join(lines)
 
 
+def punishment_extract(question: str, hits: list[dict]) -> str | None:
+    low = question.lower()
+    if not any(w in low for w in ("punishment", "penalty", "sentence", "jail", "imprisonment", "fine")):
+        return None
+    for h in hits:
+        meta = h.get("meta", {})
+        if meta.get("doc_key") != "bns":
+            continue
+        cite = citation(meta)
+        unit = str(meta.get("unit_num") or "")
+        text = " ".join(h.get("text", "").split())
+        if unit == "303" and "theft" in low:
+            return (
+                f"- Theft: imprisonment up to three years, or fine, or both. "
+                f"Second/subsequent conviction: rigorous imprisonment from one to five years and fine. "
+                f"First-time theft under ₹5,000 with return/restoration: community service. [{cite}]"
+            )
+        m = re.search(r"\(\d+\)\s*Whoever[^.]{0,900}?shall be punished.*?(?:\.|$)", text, flags=re.I)
+        if not m:
+            m = re.search(r"Whoever[^.]{0,900}?shall be punished.*?(?:\.|$)", text, flags=re.I)
+        if m:
+            return f"- {m.group(0)} [{cite}]"
+    return None
+
+
 def agentic_grounded_answer(question: str, hits: list[dict], verification: dict) -> str:
     by_doc: dict[str, dict] = {}
     for h in hits:
@@ -656,7 +692,10 @@ def agentic_grounded_answer(question: str, hits: list[dict], verification: dict)
         "bsa": "evidence/proof/admissibility rules",
     }
     lines = ["Direct answer:"]
-    if by_doc:
+    direct_punishment = punishment_extract(question, hits)
+    if direct_punishment:
+        lines.append(direct_punishment)
+    elif by_doc:
         parts = []
         for doc in ["constitution", "bns", "bnss", "bsa"]:
             if doc in by_doc:
@@ -664,16 +703,17 @@ def agentic_grounded_answer(question: str, hits: list[dict], verification: dict)
         lines.append("- " + "; ".join(parts) + ".")
     else:
         lines.append("- No grounded source hits were retrieved.")
-    lines.append("")
-    lines.append("Law split:")
-    for doc in ["constitution", "bns", "bnss", "bsa"]:
-        h = by_doc.get(doc)
-        if not h:
-            if doc in verification.get("target_docs", []):
-                lines.append(f"- {labels[doc]}: expected, but not found in final retrieved sources.")
-            continue
-        snippet = " ".join(h["text"].split())[:420]
-        lines.append(f"- {labels[doc]}: {citation(h['meta'])}. Evidence: {snippet}...")
+    if not (direct_punishment and set(by_doc) == {"bns"}):
+        lines.append("")
+        lines.append("Law split:")
+        for doc in ["constitution", "bns", "bnss", "bsa"]:
+            h = by_doc.get(doc)
+            if not h:
+                if doc in verification.get("target_docs", []):
+                    lines.append(f"- {labels[doc]}: expected, but not found in final retrieved sources.")
+                continue
+            snippet = " ".join(h["text"].split())[:420]
+            lines.append(f"- {labels[doc]}: {citation(h['meta'])}. Evidence: {snippet}...")
     lines.append("")
     lines.append("Citations:")
     for i, h in enumerate(hits, 1):
@@ -882,25 +922,76 @@ def cmd_kg_view(args):
 def cmd_learn_status(args):
     ensure_learning_db(args.cache_db); con=sqlite3.connect(args.cache_db); ac=con.execute("SELECT COUNT(*),COALESCE(SUM(uses),0) FROM answer_cache").fetchone(); pm=con.execute("SELECT COUNT(*),COALESCE(SUM(uses),0) FROM prompt_memory").fetchone(); con.close(); print(f"Learning/cache DB: {args.cache_db.resolve()}\nL2 cached answers: {ac[0]} rows, uses={ac[1]}\nPrompt memories: {pm[0]} rows, uses={pm[1]}")
 
+
+def app_console() -> Console:
+    """Keep the terminal app readable on ultrawide terminals."""
+    probe = Console()
+    return Console(width=min(max(probe.width, 72), 104), soft_wrap=False)
+
+
+def render_app_header(console: Console) -> None:
+    console.print("\n[bold red]§ THE LAW[/] [dim]local Indian-law RAG[/]")
+    console.print("[dim]commands: /help  /sources  /audit  /clear  /exit[/]\n")
+
+
+def wrap_answer_text(answer: str, width: int = 96) -> str:
+    """Plain terminal wrapping; Rich Markdown pads weirdly in captured/ultrawide terminals."""
+    out: list[str] = []
+    for raw in answer.splitlines():
+        line = raw.strip()
+        if not line:
+            out.append("")
+        elif line.endswith(":"):
+            out.append(line)
+        elif line.startswith("- "):
+            out.append(textwrap.fill(line, width=width, subsequent_indent="  "))
+        else:
+            out.append(textwrap.fill(line, width=width))
+    return "\n".join(out)
+
+
+def render_app_answer(console: Console, answer: str, hits: list[dict], verification: dict) -> None:
+    conf = confidence_label(hits, verification)
+    source = citation(hits[0]["meta"]) if hits else "no source"
+    console.rule(f"[bold red]answer[/] [dim]{conf[0]} {conf[1]} • {source}[/]", style="red")
+    console.print(wrap_answer_text(answer, max(68, console.width - 2)), markup=False)
+    console.rule(style="red")
+
+
+def render_app_sources(console: Console, hits: list[dict]) -> None:
+    if not hits:
+        console.print("[yellow]No sources yet. Ask something first.[/]")
+        return
+    table = Table(show_header=True, header_style="bold red", box=None, expand=False)
+    table.add_column("#", justify="right", style="dim")
+    table.add_column("Source")
+    table.add_column("Score", justify="right", style="yellow")
+    for i, h in enumerate(hits, 1):
+        table.add_row(str(i), citation(h["meta"]), f"{h.get('agent_score', h.get('score', 0.0)):.3f}")
+    console.print(table)
+
+
 def cmd_chat(args):
-    console=Console(); console.print(CHAT_BANNER, style="bold red"); print("The Law chat mode. Commands: /exit /help /clear /sources /audit"); history=[]; last_sources=[]; last_audit=''
+    console=app_console(); render_app_header(console); history=[]; last_sources=[]; last_audit=''
     while True:
         try: q=input('law> ').strip()
-        except (EOFError,KeyboardInterrupt): print(); break
+        except EOFError: print(); break
+        except KeyboardInterrupt: print("\nCourt adjourned. No traceback, no goblin entrails."); break
         if not q: continue
         if q in {'/exit','/quit'}: break
-        if q=='/help': print('Ask questions. /sources /audit /clear /exit'); continue
+        if q=='/help': console.print('Ask questions. Commands: /sources /audit /clear /exit'); continue
         if q=='/clear': history.clear(); print('history cleared'); continue
-        if q=='/sources':
-            for i,h in enumerate(last_sources,1): print(f"[S{i}] {citation(h['meta'])}")
-            continue
-        if q=='/audit': print(last_audit or 'no audit yet'); continue
+        if q=='/sources': render_app_sources(console, last_sources); continue
+        if q=='/audit': console.print(last_audit or 'no audit yet'); continue
         if reply := small_talk_reply(q):
-            console.print(Panel(reply, title='The Law Chat', border_style='red'))
+            console.rule("[bold red]answer[/]", style="red"); console.print(reply); console.rule(style="red")
             history.append(q)
             continue
         full=q if not history else f"Conversation context: {' | '.join(history[-4:])}\nCurrent question: {q}"
-        agent=agentic_retrieve(args,full); hits=agent['hits']; last_sources=hits; last_audit=build_agentic_audit(agent); answer=agentic_grounded_answer(q,hits,agent['verification']); label,score=confidence_label(hits,agent['verification']); answer += f"\n\nConfidence: {label} ({score})"; console.print(Panel(Markdown(answer),title='The Law Chat',border_style='red')); add_learning(args,q,answer,hits,agent['verification']); history.append(q)
+        try:
+            agent=agentic_retrieve(args,full); hits=agent['hits']; last_sources=hits; last_audit=build_agentic_audit(agent); answer=agentic_grounded_answer(q,hits,agent['verification']); render_app_answer(console,answer,hits,agent['verification']); add_learning(args,q,answer,hits,agent['verification']); history.append(q)
+        except KeyboardInterrupt:
+            print("\nCancelled current query. Type /exit to leave.")
 
 def cmd_case(args):
     agent=agentic_retrieve(args,f"case workflow {args.query} offence procedure evidence constitutional rights"); hits=agent['hits']; label,score=confidence_label(hits,agent['verification']); answer=f"Case workflow: {args.query}\nConfidence: {label} ({score})\n\n1. Offence / punishment (BNS)\n2. Procedure / police / court process (BNSS)\n3. Evidence / proof / admissibility (BSA)\n4. Constitutional guardrails if triggered\n\n"+agentic_grounded_answer(args.query,hits,agent['verification']); print(answer); add_learning(args,args.query,answer,hits,agent['verification'])
@@ -943,8 +1034,7 @@ def ollama_generate(question: str, context: str, args: argparse.Namespace, audit
         # Do not feed retrieval-step top hits to the model; it may cite audit text instead of sources.
         audit_summary = audit.split("- retrieval_steps:", 1)[0].strip()
     audit_block = f"\nCoverage audit only. Do NOT cite this audit; cite retrieved sources only:\n{audit_summary}\n" if audit_summary else ""
-    prompt = f"""{SYSTEM_PROMPT}
-
+    prompt = f"""
 Retrieved sources:
 {context}
 {audit_block}
@@ -957,9 +1047,13 @@ Answer format only. Do not reveal hidden reasoning or scratchpad. Use retrieved 
 - Verification note: mention if any expected law family was not found in retrieved sources
 - Practical note / caution
 """
-    r = requests.post(f"{args.ollama_url.rstrip('/')}/api/generate", json={"model": args.chat_model, "prompt": prompt, "stream": False, "options": {"temperature": 0.15, "num_ctx": 8192}}, timeout=240)
-    r.raise_for_status()
-    text = r.json().get("response", "").strip()
+    text = nvidia_nim.chat(
+        args.chat_model,
+        prompt.strip(),
+        system=SYSTEM_PROMPT,
+        ollama_url=args.ollama_url,
+        max_tokens=1500,
+    )
     # Some tiny local models leak planning chatter or repeat the answer. Cut the courtroom goblin off.
     leak = re.search(r"(?i)\bnow\s+produce\s+answer[^\n.]*[\n.]?", text)
     if leak:
@@ -979,7 +1073,10 @@ Answer format only. Do not reveal hidden reasoning or scratchpad. Use retrieved 
 
 def cmd_ask(args: argparse.Namespace) -> None:
     if reply := small_talk_reply(args.query):
-        Console().print(Panel(reply, title="The Law Super Advisor", border_style="red"))
+        console = app_console()
+        console.rule("[bold red]answer[/]", style="red")
+        console.print(reply)
+        console.rule(style="red")
         return
     if getattr(args, "use_cache", False) and not getattr(args, "no_llm", False):
         cached = cache_get(args, args.query)
@@ -1020,15 +1117,11 @@ def cmd_ask(args: argparse.Namespace) -> None:
     if getattr(args, "format", "rich") in {"markdown", "json"}:
         print(format_answer_payload(answer, hits, verification, conf, args.format))
     else:
-        console = Console()
-        title = "The Law Super Advisor — Agentic RAG" if agent else "The Law Super Advisor"
-        console.print(Panel(Markdown(answer), title=title, border_style="red"))
+        console = app_console()
+        render_app_answer(console, answer, hits, verification)
         if agent and getattr(args, "show_audit", False):
-            console.print(Panel(audit, title="Retrieval audit", border_style="yellow"))
-        console.print("\nSources:")
-        for i, h in enumerate(hits, 1):
-            extra = f" agent_score={h.get('agent_score', h.get('score', 0.0)):.3f}" if agent else ""
-            console.print(f"  [S{i}] {citation(h['meta'])}{extra}")
+            console.print(audit)
+        render_app_sources(console, hits)
     if not getattr(args, "no_learn", False):
         add_learning(args, args.query, answer, hits, verification)
     if getattr(args, "use_cache", False):
@@ -1097,11 +1190,13 @@ def cmd_doctor(args: argparse.Namespace) -> None:
             table.add_row("FTS contents", "BROKEN", str(exc))
 
     ok, detail = check_ollama(args.ollama_url)
-    table.add_row("Ollama", "OK" if ok else "OFFLINE", detail)
+    table.add_row("Ollama (embeddings)", "OK" if ok else "OFFLINE", detail)
+    nok, ndetail = nvidia_nim.check_nvidia(timeout=10)
+    table.add_row("NVIDIA NIM (chat)", "OK" if nok else "OFFLINE", ndetail or "no API key in .env")
     console.print(table)
 
     if missing_pdfs or not args.db.exists() or not args.fts.exists():
-        console.print("\nNext: place PDFs in data/pdfs/, start Ollama, then run:")
+        console.print("\nNext: place PDFs in data/pdfs/, start Ollama (embeddings), set NVIDIA_NIM_API_KEY in .env, then run:")
         console.print("  python law_super_advisor.py build --rebuild")
 
 
@@ -1152,7 +1247,7 @@ def main() -> None:
     a.add_argument("--show-audit", action="store_true")
     a.add_argument("--format", choices=["rich", "markdown", "json"], default="rich")
     a.add_argument("--use-cache", action="store_true")
-    a.add_argument("--force-llm", action="store_true", help="In agentic mode, use local LLM final generation instead of strict deterministic grounded answer")
+    a.add_argument("--force-llm", action="store_true", help="In agentic mode, use the LLM (NVIDIA NIM or local Ollama via --chat-model) for final generation instead of strict deterministic grounded answer")
     a.set_defaults(func=cmd_ask)
 
     ag = sub.add_parser("agent", parents=[common], help="Agentic RAG ask: plan, retrieve, coverage-check, answer")
@@ -1168,10 +1263,10 @@ def main() -> None:
     ag.add_argument("--agentic-steps", type=int, default=6)
     ag.add_argument("--agentic-candidates", type=int, default=56)
     ag.add_argument("--per-step-n", type=int, default=5)
-    ag.add_argument("--show-audit", action="store_true", default=True)
+    ag.add_argument("--show-audit", action="store_true")
     ag.add_argument("--format", choices=["rich", "markdown", "json"], default="rich")
     ag.add_argument("--use-cache", action="store_true")
-    ag.add_argument("--force-llm", action="store_true", help="Use local LLM final generation instead of strict deterministic grounded answer")
+    ag.add_argument("--force-llm", action="store_true", help="Use the LLM (NVIDIA NIM or local Ollama via --chat-model) for final generation instead of strict deterministic grounded answer")
     ag.set_defaults(func=cmd_ask)
 
     ch = sub.add_parser("chat", parents=[common], help="Interactive law chat")
